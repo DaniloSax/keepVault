@@ -57,13 +57,8 @@ class SupabaseNotesRepository implements NotesRepository {
         .select()
         .single();
 
-    // Sync checklist items atomically for this note.
-    await _client
-        .from('note_checklist_items')
-        .delete()
-        .eq('note_id', note.id)
-        .eq('user_id', note.userId);
-
+    // Non-destructive checklist sync: upsert current items FIRST, then delete
+    // only removed IDs so a failed write never wipes existing items in Supabase.
     if (note.checklistItems.isNotEmpty) {
       final List<Map<String, dynamic>> payload = <Map<String, dynamic>>[
         for (int i = 0; i < note.checklistItems.length; i++)
@@ -73,7 +68,24 @@ class SupabaseNotesRepository implements NotesRepository {
             index: i,
           ),
       ];
-      await _client.from('note_checklist_items').insert(payload);
+      await _client.from('note_checklist_items').upsert(payload);
+
+      final List<String> keepIds = note.checklistItems
+          .map((ChecklistItem item) => item.id)
+          .toList();
+      final String inClause = '(${keepIds.map((String id) => '"$id"').join(',')})';
+      await _client
+          .from('note_checklist_items')
+          .delete()
+          .eq('note_id', note.id)
+          .eq('user_id', note.userId)
+          .not('id', 'in', inClause);
+    } else {
+      await _client
+          .from('note_checklist_items')
+          .delete()
+          .eq('note_id', note.id)
+          .eq('user_id', note.userId);
     }
 
     // Sync note-label associations.

@@ -182,15 +182,16 @@ class Note {
     List<ChecklistItem>? checklistItems,
     List<String>? labelIds,
   }) {
-    final List<ChecklistItem> parsedItems = checklistItems ??
-        ((json['note_checklist_items'] as List<dynamic>?)
-                ?.map(
-                  (dynamic e) =>
-                      ChecklistItem.fromJson(e as Map<String, dynamic>),
-                )
-                .toList() ??
-            <ChecklistItem>[])
-      ..sort((ChecklistItem a, ChecklistItem b) => a.position.compareTo(b.position));
+    final List<ChecklistItem> parsedItems = List<ChecklistItem>.from(
+      checklistItems ??
+          ((json['note_checklist_items'] as List<dynamic>?)
+                  ?.map(
+                    (dynamic e) =>
+                        ChecklistItem.fromJson(e as Map<String, dynamic>),
+                  )
+                  .toList() ??
+              const <ChecklistItem>[]),
+    )..sort((ChecklistItem a, ChecklistItem b) => a.position.compareTo(b.position));
 
     final List<String> parsedLabels = labelIds ??
         ((json['note_labels'] as List<dynamic>?)

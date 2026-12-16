@@ -203,6 +203,47 @@ class _HomeScreenState extends State<HomeScreen> {
                         ),
                       ),
                     ),
+                  if (notes.errorMessage != null)
+                    SliverToBoxAdapter(
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 10,
+                          ),
+                          decoration: BoxDecoration(
+                            color: scheme.errorContainer,
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: Row(
+                            children: <Widget>[
+                              Icon(
+                                Icons.sync_problem_rounded,
+                                size: 18,
+                                color: scheme.onErrorContainer,
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Text(
+                                  notes.errorMessage!,
+                                  style: theme.textTheme.bodySmall?.copyWith(
+                                    color: scheme.onErrorContainer,
+                                  ),
+                                ),
+                              ),
+                              TextButton(
+                                onPressed: () {
+                                  notes.clearError();
+                                  notes.refreshSilently();
+                                },
+                                child: const Text('Sincronizar'),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
                   if (notes.destination == KeepDestination.trash &&
                       !isEmpty)
                     SliverToBoxAdapter(

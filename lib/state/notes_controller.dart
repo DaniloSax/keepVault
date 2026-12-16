@@ -325,6 +325,13 @@ class NotesController extends ChangeNotifier {
     notifyListeners();
   }
 
+  void clearError() {
+    if (_errorMessage != null) {
+      _errorMessage = null;
+      notifyListeners();
+    }
+  }
+
   void clearSelection() {
     if (_selectedNoteIds.isNotEmpty) {
       _selectedNoteIds.clear();
@@ -397,8 +404,15 @@ class NotesController extends ChangeNotifier {
       _errorMessage = null;
       await _persistCache();
       return persisted;
-    } catch (_) {
-      _errorMessage = 'Falha ao sincronizar alteração com o Supabase.';
+    } catch (error) {
+      final String msg = error.toString().toLowerCase();
+      if (msg.contains('details') && msg.contains('note_checklist_items')) {
+        _errorMessage =
+            'Coluna "details" ausente no Supabase. Execute a migration 20261216000002 no SQL Editor.';
+      } else {
+        _errorMessage = 'Falha ao sincronizar alteração com o Supabase.';
+      }
+      debugPrint('KeepVault sync error: $error');
       notifyListeners();
       return cleaned;
     }

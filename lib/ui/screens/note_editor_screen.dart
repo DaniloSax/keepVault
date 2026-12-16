@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:intl/intl.dart';
 import 'package:keep_vault/core/theme/keep_colors.dart';
@@ -23,10 +25,13 @@ class NoteEditorScreen extends StatefulWidget {
   State<NoteEditorScreen> createState() => _NoteEditorScreenState();
 }
 
-class _NoteEditorScreenState extends State<NoteEditorScreen> {
+class _NoteEditorScreenState extends State<NoteEditorScreen>
+    with WidgetsBindingObserver {
   static const Uuid _uuid = Uuid();
+  static const Duration _autoSaveDelay = Duration(milliseconds: 1200);
 
   late Note _note;
+  late Note _lastSavedNote;
   late TextEditingController _titleController;
   late TextEditingController _contentController;
   final Map<String, TextEditingController> _itemControllers =
@@ -37,30 +42,51 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
   final Map<String, FocusNode> _itemDetailFocusNodes = <String, FocusNode>{};
   final Set<String> _expandedDetailIds = <String>{};
 
+  Timer? _autoSaveTimer;
   bool _showCompleted = true;
-  bool _hasSavedOnExit = false;
+  bool _isSaving = false;
+  bool _skipSaveOnExit = false;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _note = widget.initialNote;
-    _titleController = TextEditingController(text: _note.title);
-    _contentController = TextEditingController(text: _note.content);
+    _lastSavedNote = widget.initialNote;
+    _titleController = TextEditingController(text: _note.title)
+      ..addListener(_scheduleAutoSave);
+    _contentController = TextEditingController(text: _note.content)
+      ..addListener(_scheduleAutoSave);
     for (final ChecklistItem item in _note.checklistItems) {
-      _itemControllers[item.id] = TextEditingController(text: item.text);
-      _itemDetailControllers[item.id] = TextEditingController(
-        text: item.details,
-      );
-      _itemFocusNodes[item.id] = FocusNode();
-      _itemDetailFocusNodes[item.id] = FocusNode();
+      _registerItemControllers(item);
       if (item.hasDetails) {
         _expandedDetailIds.add(item.id);
       }
     }
   }
 
+  void _registerItemControllers(ChecklistItem item) {
+    _itemControllers[item.id] = TextEditingController(text: item.text)
+      ..addListener(_scheduleAutoSave);
+    _itemDetailControllers[item.id] = TextEditingController(text: item.details)
+      ..addListener(_scheduleAutoSave);
+    _itemFocusNodes[item.id] = FocusNode();
+    _itemDetailFocusNodes[item.id] = FocusNode();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden) {
+      // Flush pending checklist/note edits immediately when user minimizes app.
+      unawaited(_persistNow());
+    }
+  }
+
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _autoSaveTimer?.cancel();
     _titleController.dispose();
     _contentController.dispose();
     for (final TextEditingController controller in _itemControllers.values) {
@@ -77,6 +103,15 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
       node.dispose();
     }
     super.dispose();
+  }
+
+  void _scheduleAutoSave() {
+    if (_note.isTrashed || _skipSaveOnExit) return;
+    _autoSaveTimer?.cancel();
+    _autoSaveTimer = Timer(_autoSaveDelay, () {
+      if (!mounted) return;
+      unawaited(_persistNow());
+    });
   }
 
   Note _collectCurrentNote() {
@@ -98,16 +133,36 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
     );
   }
 
-  Future<void> _persistIfNeeded() async {
-    if (_hasSavedOnExit) return;
-    _hasSavedOnExit = true;
+  Future<void> _persistNow() async {
+    if (_skipSaveOnExit || _isSaving || !mounted) return;
+    _autoSaveTimer?.cancel();
     final Note current = _collectCurrentNote();
-    if (!widget.isNewNote && widget.initialNote.hasSameEditableState(current)) {
+    if (current.isEmptyContent && _lastSavedNote.isEmptyContent) {
       return;
     }
-    final NotesController notesController = AppScope.of(context).notes;
-    await notesController.saveNote(current);
+    if (!widget.isNewNote && _lastSavedNote.hasSameEditableState(current)) {
+      return;
+    }
+    if (widget.isNewNote &&
+        _lastSavedNote.id == current.id &&
+        !_lastSavedNote.isEmptyContent &&
+        _lastSavedNote.hasSameEditableState(current)) {
+      return;
+    }
+
+    _isSaving = true;
+    try {
+      final NotesController notesController = AppScope.of(context).notes;
+      final Note? saved = await notesController.saveNote(current);
+      if (saved != null) {
+        _lastSavedNote = saved;
+      }
+    } finally {
+      _isSaving = false;
+    }
   }
+
+  Future<void> _persistIfNeeded() => _persistNow();
 
   void _toggleNoteType() {
     if (_note.isTrashed) return;
@@ -127,12 +182,7 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
             ];
 
       for (final ChecklistItem item in items) {
-        _itemControllers[item.id] = TextEditingController(text: item.text);
-        _itemDetailControllers[item.id] = TextEditingController(
-          text: item.details,
-        );
-        _itemFocusNodes[item.id] = FocusNode();
-        _itemDetailFocusNodes[item.id] = FocusNode();
+        _registerItemControllers(item);
       }
 
       setState(() {
@@ -175,10 +225,7 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
       text: '',
       position: _note.checklistItems.length,
     );
-    _itemControllers[item.id] = TextEditingController();
-    _itemDetailControllers[item.id] = TextEditingController();
-    _itemFocusNodes[item.id] = FocusNode();
-    _itemDetailFocusNodes[item.id] = FocusNode();
+    _registerItemControllers(item);
 
     setState(() {
       _note = _note.copyWith(
@@ -221,6 +268,7 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
             .toList(),
       );
     });
+    _scheduleAutoSave();
   }
 
   void _removeChecklistItem(String itemId) {
@@ -236,6 +284,7 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
     _itemDetailControllers.remove(itemId)?.dispose();
     _itemFocusNodes.remove(itemId)?.dispose();
     _itemDetailFocusNodes.remove(itemId)?.dispose();
+    _scheduleAutoSave();
   }
 
   Future<void> _toggleVaultLock() async {
@@ -425,7 +474,8 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
   }
 
   Future<void> _moveToTrashAndClose() async {
-    _hasSavedOnExit = true;
+    _skipSaveOnExit = true;
+    _autoSaveTimer?.cancel();
     final Note current = _collectCurrentNote();
     final NotesController notes = AppScope.of(context).notes;
     await notes.moveToTrash(current);
@@ -454,7 +504,8 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
       ),
     );
     if (confirmed == true && mounted) {
-      _hasSavedOnExit = true;
+      _skipSaveOnExit = true;
+      _autoSaveTimer?.cancel();
       await AppScope.of(context).notes.deletePermanently(_note.id);
       if (mounted) Navigator.of(context).pop('deleted');
     }
