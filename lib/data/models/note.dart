@@ -18,24 +18,30 @@ class ChecklistItem {
   const ChecklistItem({
     required this.id,
     required this.text,
+    this.details = '',
     this.isChecked = false,
     this.position = 0,
   });
 
   final String id;
   final String text;
+  final String details;
   final bool isChecked;
   final int position;
+
+  bool get hasDetails => details.trim().isNotEmpty;
 
   ChecklistItem copyWith({
     String? id,
     String? text,
+    String? details,
     bool? isChecked,
     int? position,
   }) {
     return ChecklistItem(
       id: id ?? this.id,
       text: text ?? this.text,
+      details: details ?? this.details,
       isChecked: isChecked ?? this.isChecked,
       position: position ?? this.position,
     );
@@ -45,6 +51,7 @@ class ChecklistItem {
     return ChecklistItem(
       id: json['id'] as String,
       text: (json['text'] as String?) ?? '',
+      details: (json['details'] as String?) ?? '',
       isChecked: (json['is_checked'] as bool?) ?? false,
       position: (json['position'] as int?) ?? 0,
     );
@@ -60,6 +67,7 @@ class ChecklistItem {
       'note_id': noteId,
       'user_id': userId,
       'text': text,
+      'details': details,
       'is_checked': isChecked,
       'position': index,
     };
@@ -105,7 +113,10 @@ class Note {
   bool get isEmptyContent {
     final bool hasTitle = title.trim().isNotEmpty;
     final bool hasBody = content.trim().isNotEmpty;
-    final bool hasItems = checklistItems.any((ChecklistItem i) => i.text.trim().isNotEmpty);
+    final bool hasItems = checklistItems.any(
+      (ChecklistItem i) =>
+          i.text.trim().isNotEmpty || i.details.trim().isNotEmpty,
+    );
     return !hasTitle && !hasBody && !hasItems;
   }
 

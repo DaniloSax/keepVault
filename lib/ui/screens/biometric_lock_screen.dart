@@ -14,18 +14,54 @@ class BiometricLockScreen extends StatefulWidget {
 }
 
 class _BiometricLockScreenState extends State<BiometricLockScreen> {
-  bool _hasAutoPrompted = false;
+  VaultLockController? _vault;
+  int _lastPromptedRevision = -1;
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    if (widget.autoPrompt && !_hasAutoPrompted) {
-      _hasAutoPrompted = true;
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted) return;
-        AppScope.of(context).vault.unlockApp();
-      });
+    final VaultLockController nextVault = AppScope.of(context).vault;
+    if (_vault != nextVault) {
+      _vault?.removeListener(_onVaultChanged);
+      _vault = nextVault;
+      _vault!.addListener(_onVaultChanged);
+      _maybeScheduleAutoPrompt();
     }
+  }
+
+  void _onVaultChanged() {
+    _maybeScheduleAutoPrompt();
+  }
+
+  void _maybeScheduleAutoPrompt() {
+    final VaultLockController? vault = _vault;
+    if (!widget.autoPrompt || vault == null) return;
+    if (!vault.isLocked || vault.isAuthenticating) return;
+    if (vault.promptRevision == 0 ||
+        vault.promptRevision == _lastPromptedRevision) {
+      return;
+    }
+
+    // Only launch the native biometric/password prompt while the app is active.
+    final AppLifecycleState? lifecycle = WidgetsBinding.instance.lifecycleState;
+    if (lifecycle != null && lifecycle != AppLifecycleState.resumed) {
+      return;
+    }
+
+    _lastPromptedRevision = vault.promptRevision;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final VaultLockController current = AppScope.of(context).vault;
+      if (current.isLocked && !current.isAuthenticating) {
+        current.unlockApp();
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _vault?.removeListener(_onVaultChanged);
+    super.dispose();
   }
 
   @override
@@ -40,6 +76,10 @@ class _BiometricLockScreenState extends State<BiometricLockScreen> {
       listenable: vault,
       builder: (BuildContext context, _) {
         final String methodLabel = vault.capability.primaryMethodLabel;
+        final String unlockLabel = vault.preferences.allowDeviceCredentialFallback &&
+                methodLabel != 'Credencial do dispositivo'
+            ? 'Desbloquear com $methodLabel ou senha'
+            : 'Desbloquear com $methodLabel';
         final IconData bioIcon = vault.capability.hasFace &&
                 !vault.capability.hasFingerprint
             ? Icons.face_rounded
@@ -60,7 +100,7 @@ class _BiometricLockScreenState extends State<BiometricLockScreen> {
                     mainAxisAlignment: MainAxisAlignment.center,
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: <Widget>[
-                      const Center(child: VaultEmblem(size: 72)),
+                      const Center(child: VaultEmblem(size: 76)),
                       const SizedBox(height: 24),
                       Text(
                         'KeepVault bloqueado',
@@ -108,9 +148,7 @@ class _BiometricLockScreenState extends State<BiometricLockScreen> {
                               )
                             : Icon(bioIcon),
                         label: Text(
-                          vault.isAuthenticating
-                              ? 'Verificando...'
-                              : 'Desbloquear com $methodLabel',
+                          vault.isAuthenticating ? 'Verificando...' : unlockLabel,
                         ),
                       ),
                       const SizedBox(height: 12),
@@ -150,7 +188,7 @@ class PrivacyCurtainOverlay extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: <Widget>[
-            const VaultEmblem(size: 64),
+            const VaultEmblem(size: 68),
             const SizedBox(height: 16),
             Text('KeepVault', style: theme.textTheme.titleLarge),
             const SizedBox(height: 4),

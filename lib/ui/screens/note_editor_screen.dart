@@ -31,7 +31,11 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
   late TextEditingController _contentController;
   final Map<String, TextEditingController> _itemControllers =
       <String, TextEditingController>{};
+  final Map<String, TextEditingController> _itemDetailControllers =
+      <String, TextEditingController>{};
   final Map<String, FocusNode> _itemFocusNodes = <String, FocusNode>{};
+  final Map<String, FocusNode> _itemDetailFocusNodes = <String, FocusNode>{};
+  final Set<String> _expandedDetailIds = <String>{};
 
   bool _showCompleted = true;
   bool _hasSavedOnExit = false;
@@ -44,7 +48,14 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
     _contentController = TextEditingController(text: _note.content);
     for (final ChecklistItem item in _note.checklistItems) {
       _itemControllers[item.id] = TextEditingController(text: item.text);
+      _itemDetailControllers[item.id] = TextEditingController(
+        text: item.details,
+      );
       _itemFocusNodes[item.id] = FocusNode();
+      _itemDetailFocusNodes[item.id] = FocusNode();
+      if (item.hasDetails) {
+        _expandedDetailIds.add(item.id);
+      }
     }
   }
 
@@ -55,7 +66,14 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
     for (final TextEditingController controller in _itemControllers.values) {
       controller.dispose();
     }
+    for (final TextEditingController controller
+        in _itemDetailControllers.values) {
+      controller.dispose();
+    }
     for (final FocusNode node in _itemFocusNodes.values) {
+      node.dispose();
+    }
+    for (final FocusNode node in _itemDetailFocusNodes.values) {
       node.dispose();
     }
     super.dispose();
@@ -67,6 +85,8 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
         _note.checklistItems[i].copyWith(
           text: _itemControllers[_note.checklistItems[i].id]?.text ??
               _note.checklistItems[i].text,
+          details: _itemDetailControllers[_note.checklistItems[i].id]?.text ??
+              _note.checklistItems[i].details,
           position: i,
         ),
     ];
@@ -105,7 +125,11 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
 
       for (final ChecklistItem item in items) {
         _itemControllers[item.id] = TextEditingController(text: item.text);
+        _itemDetailControllers[item.id] = TextEditingController(
+          text: item.details,
+        );
         _itemFocusNodes[item.id] = FocusNode();
+        _itemDetailFocusNodes[item.id] = FocusNode();
       }
 
       setState(() {
@@ -118,8 +142,18 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
       });
     } else {
       final String combined = current.checklistItems
-          .where((ChecklistItem i) => i.text.trim().isNotEmpty)
-          .map((ChecklistItem i) => i.text.trim())
+          .where(
+            (ChecklistItem i) =>
+                i.text.trim().isNotEmpty || i.details.trim().isNotEmpty,
+          )
+          .map((ChecklistItem i) {
+            final String title = i.text.trim();
+            final String details = i.details.trim();
+            if (title.isNotEmpty && details.isNotEmpty) {
+              return '$title — $details';
+            }
+            return title.isNotEmpty ? title : details;
+          })
           .join('\n');
       setState(() {
         _note = current.copyWith(
@@ -139,7 +173,9 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
       position: _note.checklistItems.length,
     );
     _itemControllers[item.id] = TextEditingController();
+    _itemDetailControllers[item.id] = TextEditingController();
     _itemFocusNodes[item.id] = FocusNode();
+    _itemDetailFocusNodes[item.id] = FocusNode();
 
     setState(() {
       _note = _note.copyWith(
@@ -150,6 +186,22 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
     if (requestFocus) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         _itemFocusNodes[item.id]?.requestFocus();
+      });
+    }
+  }
+
+  void _toggleItemDetails(String itemId) {
+    final bool currentlyExpanded = _expandedDetailIds.contains(itemId);
+    setState(() {
+      if (currentlyExpanded) {
+        _expandedDetailIds.remove(itemId);
+      } else {
+        _expandedDetailIds.add(itemId);
+      }
+    });
+    if (!currentlyExpanded) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _itemDetailFocusNodes[itemId]?.requestFocus();
       });
     }
   }
@@ -170,6 +222,7 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
 
   void _removeChecklistItem(String itemId) {
     setState(() {
+      _expandedDetailIds.remove(itemId);
       _note = _note.copyWith(
         checklistItems: _note.checklistItems
             .where((ChecklistItem item) => item.id != itemId)
@@ -177,7 +230,9 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
       );
     });
     _itemControllers.remove(itemId)?.dispose();
+    _itemDetailControllers.remove(itemId)?.dispose();
     _itemFocusNodes.remove(itemId)?.dispose();
+    _itemDetailFocusNodes.remove(itemId)?.dispose();
   }
 
   Future<void> _toggleVaultLock() async {
@@ -701,9 +756,13 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
                         key: ValueKey<String>(item.id),
                         item: item,
                         controller: _itemControllers[item.id]!,
+                        detailController: _itemDetailControllers[item.id]!,
                         focusNode: _itemFocusNodes[item.id]!,
+                        detailFocusNode: _itemDetailFocusNodes[item.id]!,
+                        showDetails: _expandedDetailIds.contains(item.id),
                         readOnly: _note.isTrashed,
                         onToggle: () => _toggleChecklistItem(item.id),
+                        onToggleDetails: () => _toggleItemDetails(item.id),
                         onRemove: () => _removeChecklistItem(item.id),
                         onSubmit: () => _addChecklistItem(),
                       ),
@@ -749,9 +808,13 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
                             key: ValueKey<String>(item.id),
                             item: item,
                             controller: _itemControllers[item.id]!,
+                            detailController: _itemDetailControllers[item.id]!,
                             focusNode: _itemFocusNodes[item.id]!,
+                            detailFocusNode: _itemDetailFocusNodes[item.id]!,
+                            showDetails: _expandedDetailIds.contains(item.id),
                             readOnly: _note.isTrashed,
                             onToggle: () => _toggleChecklistItem(item.id),
+                            onToggleDetails: () => _toggleItemDetails(item.id),
                             onRemove: () => _removeChecklistItem(item.id),
                             onSubmit: () => _addChecklistItem(),
                           ),
@@ -841,18 +904,26 @@ class _ChecklistEditorRow extends StatelessWidget {
     super.key,
     required this.item,
     required this.controller,
+    required this.detailController,
     required this.focusNode,
+    required this.detailFocusNode,
+    required this.showDetails,
     required this.readOnly,
     required this.onToggle,
+    required this.onToggleDetails,
     required this.onRemove,
     required this.onSubmit,
   });
 
   final ChecklistItem item;
   final TextEditingController controller;
+  final TextEditingController detailController;
   final FocusNode focusNode;
+  final FocusNode detailFocusNode;
+  final bool showDetails;
   final bool readOnly;
   final VoidCallback onToggle;
+  final VoidCallback onToggleDetails;
   final VoidCallback onRemove;
   final VoidCallback onSubmit;
 
@@ -860,48 +931,113 @@ class _ChecklistEditorRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
     final ColorScheme scheme = theme.colorScheme;
+    final bool hasDetailContent = detailController.text.trim().isNotEmpty;
 
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.center,
-      children: <Widget>[
-        Checkbox(
-          value: item.isChecked,
-          onChanged: readOnly ? null : (_) => onToggle(),
-        ),
-        Expanded(
-          child: TextField(
-            controller: controller,
-            focusNode: focusNode,
-            readOnly: readOnly,
-            textInputAction: TextInputAction.next,
-            onSubmitted: (_) => onSubmit(),
-            style: theme.textTheme.bodyLarge?.copyWith(
-              decoration: item.isChecked ? TextDecoration.lineThrough : null,
-              color: item.isChecked
-                  ? scheme.onSurfaceVariant
-                  : scheme.onSurface,
-            ),
-            decoration: const InputDecoration(
-              hintText: 'Item',
-              filled: false,
-              border: InputBorder.none,
-              enabledBorder: InputBorder.none,
-              focusedBorder: InputBorder.none,
-              contentPadding: EdgeInsets.symmetric(vertical: 8),
-            ),
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 4),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: <Widget>[
+              Checkbox(
+                value: item.isChecked,
+                onChanged: readOnly ? null : (_) => onToggle(),
+              ),
+              Expanded(
+                child: TextField(
+                  controller: controller,
+                  focusNode: focusNode,
+                  readOnly: readOnly,
+                  textInputAction: TextInputAction.next,
+                  onSubmitted: (_) => onSubmit(),
+                  style: theme.textTheme.bodyLarge?.copyWith(
+                    decoration:
+                        item.isChecked ? TextDecoration.lineThrough : null,
+                    color: item.isChecked
+                        ? scheme.onSurfaceVariant
+                        : scheme.onSurface,
+                  ),
+                  decoration: const InputDecoration(
+                    hintText: 'Item',
+                    filled: false,
+                    border: InputBorder.none,
+                    enabledBorder: InputBorder.none,
+                    focusedBorder: InputBorder.none,
+                    contentPadding: EdgeInsets.symmetric(vertical: 8),
+                  ),
+                ),
+              ),
+              if (!readOnly || hasDetailContent)
+                IconButton(
+                  tooltip: showDetails
+                      ? 'Ocultar detalhes do item'
+                      : 'Adicionar detalhes do item',
+                  onPressed: onToggleDetails,
+                  icon: Icon(
+                    Icons.notes_rounded,
+                    size: 18,
+                    color: (showDetails || hasDetailContent)
+                        ? scheme.primary
+                        : scheme.onSurfaceVariant,
+                  ),
+                ),
+              if (!readOnly)
+                IconButton(
+                  tooltip: 'Remover item',
+                  onPressed: onRemove,
+                  icon: Icon(
+                    Icons.close_rounded,
+                    size: 18,
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+            ],
           ),
-        ),
-        if (!readOnly)
-          IconButton(
-            tooltip: 'Remover item',
-            onPressed: onRemove,
-            icon: Icon(
-              Icons.close_rounded,
-              size: 18,
-              color: scheme.onSurfaceVariant,
+          if (showDetails)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(48, 0, 16, 8),
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 6,
+                ),
+                decoration: BoxDecoration(
+                  color: scheme.onSurface.withValues(alpha: 0.05),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(
+                    color: scheme.outline.withValues(alpha: 0.55),
+                  ),
+                ),
+                child: TextField(
+                  controller: detailController,
+                  focusNode: detailFocusNode,
+                  readOnly: readOnly,
+                  maxLines: null,
+                  minLines: 1,
+                  keyboardType: TextInputType.multiline,
+                  textCapitalization: TextCapitalization.sentences,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    height: 1.4,
+                    color: item.isChecked
+                        ? scheme.onSurfaceVariant.withValues(alpha: 0.75)
+                        : scheme.onSurfaceVariant,
+                  ),
+                  decoration: const InputDecoration(
+                    hintText: 'Mais detalhes sobre este item...',
+                    isDense: true,
+                    filled: false,
+                    border: InputBorder.none,
+                    enabledBorder: InputBorder.none,
+                    focusedBorder: InputBorder.none,
+                    contentPadding: EdgeInsets.symmetric(vertical: 4),
+                  ),
+                ),
+              ),
             ),
-          ),
-      ],
+        ],
+      ),
     );
   }
 }

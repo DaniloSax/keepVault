@@ -92,18 +92,21 @@ void main() {
       DateTime now = DateTime(2026, 12, 16, 10, 0, 0);
       final FakeBiometricAuthService bio = FakeBiometricAuthService();
       final MemoryPreferencesStore store = MemoryPreferencesStore();
-      await store.writeSecurityPreferences(
-        const SecurityPreferences(
-          biometricLockEnabled: true,
-          lockTimeoutSeconds: 30,
-          hideInAppSwitcher: true,
-        ),
+      final InMemoryNotesRepository repo = InMemoryNotesRepository(
+        seedDemoData: false,
       );
+      const SecurityPreferences thirtySecPrefs = SecurityPreferences(
+        biometricLockEnabled: true,
+        lockTimeoutSeconds: 30,
+        hideInAppSwitcher: true,
+      );
+      await store.writeSecurityPreferences(thirtySecPrefs);
+      await repo.saveSecurityPreferences('user-1', thirtySecPrefs);
 
       final VaultLockController controller = VaultLockController(
         biometricService: bio,
         preferencesStore: store,
-        notesRepository: InMemoryNotesRepository(seedDemoData: false),
+        notesRepository: repo,
         clock: () => now,
       );
 
@@ -134,6 +137,45 @@ void main() {
       now = now.add(const Duration(seconds: 45));
       controller.handleLifecycleChange(
         AppLifecycleState.resumed,
+        isAuthenticated: true,
+      );
+      expect(controller.isLocked, isTrue);
+    });
+
+    test('locks immediately every time the app is minimized by default (0s timeout)', () async {
+      final FakeBiometricAuthService bio = FakeBiometricAuthService();
+      final VaultLockController controller = VaultLockController(
+        biometricService: bio,
+        preferencesStore: MemoryPreferencesStore(),
+        notesRepository: InMemoryNotesRepository(seedDemoData: false),
+      );
+
+      await controller.initialize(hasExistingSession: false);
+      await controller.onUserAuthenticated('user-1');
+      expect(controller.preferences.lockTimeoutSeconds, 0);
+      expect(controller.isLocked, isFalse);
+
+      // Minimizing (paused) locks immediately before leaving foreground.
+      controller.handleLifecycleChange(
+        AppLifecycleState.paused,
+        isAuthenticated: true,
+      );
+      expect(controller.isLocked, isTrue);
+
+      final int revBeforeResume = controller.promptRevision;
+      controller.handleLifecycleChange(
+        AppLifecycleState.resumed,
+        isAuthenticated: true,
+      );
+      expect(controller.isLocked, isTrue);
+      expect(controller.promptRevision, greaterThan(revBeforeResume));
+
+      // Unlocking works and minimizing a second time locks again immediately.
+      expect(await controller.unlockApp(), isTrue);
+      expect(controller.isLocked, isFalse);
+
+      controller.handleLifecycleChange(
+        AppLifecycleState.hidden,
         isAuthenticated: true,
       );
       expect(controller.isLocked, isTrue);

@@ -287,7 +287,12 @@ class InMemoryNotesRepository implements NotesRepository {
         type: NoteType.checklist,
         colorKey: 'mint',
         checklistItems: const <ChecklistItem>[
-          ChecklistItem(id: 'ci-1', text: 'Café em grãos', position: 0),
+          ChecklistItem(
+            id: 'ci-1',
+            text: 'Café em grãos',
+            details: 'Torra média, pacote de 500g',
+            position: 0,
+          ),
           ChecklistItem(id: 'ci-2', text: 'Azeite extra virgem', position: 1),
           ChecklistItem(id: 'ci-3', text: 'Pão de fermentação natural', position: 2),
           ChecklistItem(

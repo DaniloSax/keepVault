@@ -127,7 +127,10 @@ class NotesController extends ChangeNotifier {
       if (!note.isLocked) {
         if (note.content.toLowerCase().contains(query)) return true;
         for (final ChecklistItem item in note.checklistItems) {
-          if (item.text.toLowerCase().contains(query)) return true;
+          if (item.text.toLowerCase().contains(query) ||
+              item.details.toLowerCase().contains(query)) {
+            return true;
+          }
         }
       }
 
@@ -295,7 +298,10 @@ class NotesController extends ChangeNotifier {
 
     final Note cleaned = note.copyWith(
       checklistItems: note.checklistItems
-          .where((ChecklistItem i) => i.text.trim().isNotEmpty)
+          .where(
+            (ChecklistItem i) =>
+                i.text.trim().isNotEmpty || i.details.trim().isNotEmpty,
+          )
           .toList(),
       updatedAt: DateTime.now(),
     );

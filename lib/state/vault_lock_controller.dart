@@ -34,6 +34,8 @@ class VaultLockController extends ChangeNotifier {
   bool _isLocked = false;
   bool _isAuthenticating = false;
   bool _isPrivacyCurtainVisible = false;
+  bool _pendingAutoPromptOnResume = false;
+  int _promptRevision = 0;
   String? _lastError;
   DateTime? _backgroundedAt;
   String? _activeUserId;
@@ -48,6 +50,7 @@ class VaultLockController extends ChangeNotifier {
   bool get isLocked => _isLocked;
   bool get isAuthenticating => _isAuthenticating;
   bool get isPrivacyCurtainVisible => _isPrivacyCurtainVisible;
+  int get promptRevision => _promptRevision;
   String? get lastError => _lastError;
 
   Future<void> initialize({
@@ -81,6 +84,7 @@ class VaultLockController extends ChangeNotifier {
         _preferences.biometricLockEnabled &&
         _capability.canAuthenticate) {
       _isLocked = true;
+      _promptRevision++;
     }
 
     _initialized = true;
@@ -125,6 +129,7 @@ class VaultLockController extends ChangeNotifier {
   void lockNow() {
     if (_activeUserId == null) return;
     _isLocked = true;
+    _pendingAutoPromptOnResume = false;
     _lastError = null;
     notifyListeners();
   }
@@ -139,16 +144,32 @@ class VaultLockController extends ChangeNotifier {
 
     switch (state) {
       case AppLifecycleState.inactive:
-      case AppLifecycleState.hidden:
         if (_preferences.hideInAppSwitcher && !_isPrivacyCurtainVisible) {
           _isPrivacyCurtainVisible = true;
           notifyListeners();
         }
         break;
+      case AppLifecycleState.hidden:
       case AppLifecycleState.paused:
         _backgroundedAt ??= _clock();
+        bool changed = false;
         if (_preferences.hideInAppSwitcher && !_isPrivacyCurtainVisible) {
           _isPrivacyCurtainVisible = true;
+          changed = true;
+        }
+        // When lock-on-minimize (0s) is active, lock immediately before the app
+        // leaves foreground so returning never flashes private notes.
+        if (_preferences.biometricLockEnabled &&
+            _capability.canAuthenticate &&
+            _preferences.lockTimeoutSeconds == 0) {
+          if (!_isLocked) {
+            _isLocked = true;
+            _lastError = null;
+            changed = true;
+          }
+          _pendingAutoPromptOnResume = true;
+        }
+        if (changed) {
           notifyListeners();
         }
         break;
@@ -162,13 +183,18 @@ class VaultLockController extends ChangeNotifier {
           shouldNotify = true;
         }
 
-        if (pausedAt != null &&
+        if (_isLocked && _pendingAutoPromptOnResume) {
+          _pendingAutoPromptOnResume = false;
+          _promptRevision++;
+          shouldNotify = true;
+        } else if (pausedAt != null &&
             _preferences.biometricLockEnabled &&
             _capability.canAuthenticate) {
           final int elapsedSeconds = _clock().difference(pausedAt).inSeconds;
           if (elapsedSeconds >= _preferences.lockTimeoutSeconds) {
             _isLocked = true;
             _lastError = null;
+            _promptRevision++;
             shouldNotify = true;
           }
         }

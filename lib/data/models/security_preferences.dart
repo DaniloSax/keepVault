@@ -4,7 +4,7 @@ import 'package:flutter/foundation.dart';
 class SecurityPreferences {
   const SecurityPreferences({
     this.biometricLockEnabled = true,
-    this.lockTimeoutSeconds = 30,
+    this.lockTimeoutSeconds = 0,
     this.hideInAppSwitcher = true,
     this.allowDeviceCredentialFallback = true,
   });
@@ -17,7 +17,7 @@ class SecurityPreferences {
   static const List<int> supportedTimeouts = <int>[0, 30, 60, 300];
 
   String get timeoutLabel => switch (lockTimeoutSeconds) {
-    0 => 'Imediatamente',
+    0 => 'Sempre ao minimizar',
     30 => 'Após 30 segundos',
     60 => 'Após 1 minuto',
     300 => 'Após 5 minutos',
@@ -42,7 +42,7 @@ class SecurityPreferences {
   factory SecurityPreferences.fromJson(Map<String, dynamic> json) {
     return SecurityPreferences(
       biometricLockEnabled: (json['biometric_lock_enabled'] as bool?) ?? true,
-      lockTimeoutSeconds: (json['lock_timeout_seconds'] as int?) ?? 30,
+      lockTimeoutSeconds: (json['lock_timeout_seconds'] as int?) ?? 0,
       hideInAppSwitcher: (json['hide_in_app_switcher'] as bool?) ?? true,
       allowDeviceCredentialFallback:
           (json['allow_device_credential_fallback'] as bool?) ?? true,

@@ -98,5 +98,32 @@ void main() {
       expect(controller.destination, KeepDestination.notes);
       expect(controller.allNotes.first.labelIds, isEmpty);
     });
+
+    test('saves and searches checklist item details', () async {
+      final Note checklist = controller
+          .createDraftNote(type: NoteType.checklist)
+          .copyWith(
+            title: 'Checklist de viagem',
+            checklistItems: const <ChecklistItem>[
+              ChecklistItem(
+                id: 'item-1',
+                text: 'Passaporte',
+                details: 'Verificar validade mínima de 6 meses',
+                position: 0,
+              ),
+            ],
+          );
+
+      final Note? saved = await controller.saveNote(checklist);
+      expect(saved, isNotNull);
+      expect(
+        saved!.checklistItems.first.details,
+        'Verificar validade mínima de 6 meses',
+      );
+
+      controller.setSearchQuery('validade mínima');
+      expect(controller.searchResults.length, 1);
+      expect(controller.searchResults.first.id, saved.id);
+    });
   });
 }

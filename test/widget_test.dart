@@ -91,9 +91,9 @@ void main() {
 
     // Cold launch with persisted session starts locked behind biometric gate.
     expect(find.text('KeepVault bloqueado'), findsOneWidget);
-    expect(find.text('Desbloquear com Impressão digital'), findsOneWidget);
+    expect(find.text('Desbloquear com Impressão digital ou senha'), findsOneWidget);
 
-    await tester.tap(find.text('Desbloquear com Impressão digital'));
+    await tester.tap(find.text('Desbloquear com Impressão digital ou senha'));
     await tester.pumpAndSettle();
 
     expect(find.text('KeepVault bloqueado'), findsNothing);
@@ -141,5 +141,41 @@ void main() {
     expect(bio.calls, 2);
     expect(find.text('Protegida no cofre biométrico'), findsOneWidget);
     expect(find.textContaining('cofre físico gaveta 2'), findsOneWidget);
+  });
+
+  testWidgets('checklist item details render on card and can be edited in editor', (WidgetTester tester) async {
+    final _TestBiometricService bio = _TestBiometricService(shouldSucceed: true);
+
+    await tester.pumpWidget(
+      KeepVaultApp(
+        authRepository: LocalDemoAuthRepository(),
+        notesRepository: InMemoryNotesRepository(seedDemoData: true),
+        biometricService: bio,
+        preferencesStore: MemoryPreferencesStore(),
+        autoPromptBiometricsOnLock: false,
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.ensureVisible(find.text('Entrar no modo demonstração'));
+    await tester.tap(find.text('Entrar no modo demonstração'));
+    await tester.pumpAndSettle();
+
+    // Seeded checklist detail is previewed on the Keep card.
+    expect(find.text('Torra média, pacote de 500g'), findsOneWidget);
+
+    // Open checklist note and inspect the editable details field.
+    await tester.tap(find.text('Compras da semana'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Torra média, pacote de 500g'), findsOneWidget);
+
+    // Toggle details on an item without details yet ("Azeite extra virgem").
+    final Finder addDetailButtons = find.byTooltip('Adicionar detalhes do item');
+    expect(addDetailButtons, findsWidgets);
+    await tester.tap(addDetailButtons.first);
+    await tester.pumpAndSettle();
+
+    expect(find.text('Mais detalhes sobre este item...'), findsWidgets);
   });
 }
