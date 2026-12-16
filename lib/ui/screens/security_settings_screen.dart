@@ -30,10 +30,12 @@ class SecuritySettingsScreen extends StatelessWidget {
             ? 'Cache local atualizado às ${DateFormat('HH:mm').format(notes.lastSyncedAt!)}'
             : 'Cache local ativo';
 
+        final double bottomInset = MediaQuery.paddingOf(context).bottom;
+
         return Scaffold(
           appBar: AppBar(title: const Text('Segurança e biometria')),
           body: ListView(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
+            padding: EdgeInsets.fromLTRB(16, 8, 16, bottomInset + 40),
             children: <Widget>[
               _SectionTitle(title: 'Proteção biométrica'),
               Card(

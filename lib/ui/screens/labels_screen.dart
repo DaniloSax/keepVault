@@ -70,10 +70,12 @@ class _LabelsScreenState extends State<LabelsScreen> {
     return ListenableBuilder(
       listenable: notes,
       builder: (BuildContext context, _) {
+        final double bottomInset = MediaQuery.paddingOf(context).bottom;
+
         return Scaffold(
           appBar: AppBar(title: const Text('Editar marcadores')),
           body: ListView(
-            padding: const EdgeInsets.all(16),
+            padding: EdgeInsets.fromLTRB(16, 16, 16, bottomInset + 36),
             children: <Widget>[
               Row(
                 children: <Widget>[

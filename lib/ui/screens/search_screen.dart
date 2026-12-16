@@ -197,7 +197,12 @@ class _SearchScreenState extends State<SearchScreen> {
                   )
                 else
                   SliverPadding(
-                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 28),
+                    padding: EdgeInsets.fromLTRB(
+                      16,
+                      4,
+                      16,
+                      MediaQuery.paddingOf(context).bottom + 32,
+                    ),
                     sliver: SliverMasonryGrid.count(
                       crossAxisCount:
                           MediaQuery.sizeOf(context).width >= 720 ? 3 : 2,

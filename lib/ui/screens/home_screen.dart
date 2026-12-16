@@ -306,7 +306,11 @@ class _HomeScreenState extends State<HomeScreen> {
                         columns: gridColumns,
                       ),
                     ],
-                    const SliverToBoxAdapter(child: SizedBox(height: 112)),
+                    SliverToBoxAdapter(
+                      child: SizedBox(
+                        height: MediaQuery.paddingOf(context).bottom + 112,
+                      ),
+                    ),
                   ],
                 ],
               ),
