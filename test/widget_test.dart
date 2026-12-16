@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:keep_vault/app.dart';
 import 'package:keep_vault/data/repositories/auth_repository.dart';
 import 'package:keep_vault/data/repositories/notes_repository.dart';
@@ -147,7 +148,7 @@ void main() {
     expect(find.textContaining('cofre físico gaveta 2'), findsOneWidget);
   });
 
-  testWidgets('checklist item details render on card and can be edited in editor', (WidgetTester tester) async {
+  testWidgets('checklist item description opens in modal textarea and saves', (WidgetTester tester) async {
     final _TestBiometricService bio = _TestBiometricService(shouldSucceed: true);
 
     await tester.pumpWidget(
@@ -166,21 +167,36 @@ void main() {
     await tester.tap(find.text('Entrar no modo demonstração'));
     await tester.pumpAndSettle();
 
-    // Seeded checklist detail is previewed on the Keep card.
-    expect(find.text('Torra média, pacote de 500g'), findsOneWidget);
+    // Description is NOT rendered inline on the checklist card label.
+    expect(find.text('Torra média, pacote de 500g'), findsNothing);
 
-    // Open checklist note and inspect the editable details field.
+    // Open checklist note.
     await tester.tap(find.text('Compras da semana'));
     await tester.pumpAndSettle();
 
-    expect(find.text('Torra média, pacote de 500g'), findsOneWidget);
+    // Description is also NOT inline on the editor row until action button is tapped.
+    expect(find.text('Torra média, pacote de 500g'), findsNothing);
 
-    // Toggle details on an item without details yet ("Azeite extra virgem").
-    final Finder addDetailButtons = find.byTooltip('Adicionar detalhes do item');
-    expect(addDetailButtons, findsWidgets);
-    await tester.tap(addDetailButtons.first);
+    // Tap action button on the item that already has a description.
+    final Finder viewDescBtn = find.byTooltip('Ver ou editar descrição do item');
+    expect(viewDescBtn, findsOneWidget);
+    await tester.tap(viewDescBtn);
     await tester.pumpAndSettle();
 
-    expect(find.text('Mais detalhes sobre este item...'), findsWidgets);
+    expect(find.text('Descrição do item'), findsOneWidget);
+    expect(find.text('Torra média, pacote de 500g'), findsOneWidget);
+
+    // Edit description in modal textarea and save.
+    await tester.enterText(
+      find.byType(TextField).last,
+      'Torra clara, 1kg moído na hora',
+    );
+    await tester.tap(find.text('Salvar'));
+    await tester.pumpAndSettle();
+
+    // Reopen modal to confirm persisted value.
+    await tester.tap(find.byTooltip('Ver ou editar descrição do item'));
+    await tester.pumpAndSettle();
+    expect(find.text('Torra clara, 1kg moído na hora'), findsOneWidget);
   });
 }
