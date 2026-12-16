@@ -1,20 +1,102 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:keep_vault/data/models/label.dart';
 import 'package:keep_vault/data/models/note.dart';
+import 'package:keep_vault/data/models/security_preferences.dart';
 import 'package:keep_vault/data/repositories/notes_repository.dart';
+import 'package:keep_vault/data/services/local_notes_cache.dart';
 import 'package:keep_vault/data/services/secure_preferences_store.dart';
 import 'package:keep_vault/state/notes_controller.dart';
 
+class _SpyNotesRepository implements NotesRepository {
+  _SpyNotesRepository(this._inner);
+
+  final InMemoryNotesRepository _inner;
+  final StreamController<void> realtimeController =
+      StreamController<void>.broadcast();
+
+  int fetchNotesCalls = 0;
+  int upsertNoteCalls = 0;
+  bool failNextFetch = false;
+
+  @override
+  Future<List<Note>> fetchNotes(String userId) async {
+    fetchNotesCalls++;
+    if (failNextFetch) {
+      throw Exception('offline');
+    }
+    return _inner.fetchNotes(userId);
+  }
+
+  @override
+  Future<Note> upsertNote(Note note) {
+    upsertNoteCalls++;
+    return _inner.upsertNote(note);
+  }
+
+  @override
+  Future<void> deleteNotePermanently(String noteId) =>
+      _inner.deleteNotePermanently(noteId);
+
+  @override
+  Future<void> emptyTrash(String userId) => _inner.emptyTrash(userId);
+
+  @override
+  Future<List<NoteLabel>> fetchLabels(String userId) async {
+    if (failNextFetch) {
+      throw Exception('offline');
+    }
+    return _inner.fetchLabels(userId);
+  }
+
+  @override
+  Future<NoteLabel> createLabel({required String userId, required String name}) =>
+      _inner.createLabel(userId: userId, name: name);
+
+  @override
+  Future<NoteLabel> renameLabel({required String labelId, required String name}) =>
+      _inner.renameLabel(labelId: labelId, name: name);
+
+  @override
+  Future<void> deleteLabel(String labelId) => _inner.deleteLabel(labelId);
+
+  @override
+  Future<SecurityPreferences?> fetchSecurityPreferences(String userId) =>
+      _inner.fetchSecurityPreferences(userId);
+
+  @override
+  Future<void> saveSecurityPreferences(
+    String userId,
+    SecurityPreferences prefs,
+  ) => _inner.saveSecurityPreferences(userId, prefs);
+
+  @override
+  Stream<void> watchRemoteChanges(String userId) => realtimeController.stream;
+}
+
 void main() {
   group('NotesController', () {
+    late _SpyNotesRepository spyRepo;
+    late MemoryNotesCache cache;
     late NotesController controller;
 
     setUp(() async {
+      spyRepo = _SpyNotesRepository(
+        InMemoryNotesRepository(seedDemoData: false),
+      );
+      cache = MemoryNotesCache();
       controller = NotesController(
-        repository: InMemoryNotesRepository(seedDemoData: false),
+        repository: spyRepo,
         preferencesStore: MemoryPreferencesStore(),
+        cache: cache,
       );
       await controller.loadForUser('user-test');
+    });
+
+    tearDown(() async {
+      controller.dispose();
+      await spyRepo.realtimeController.close();
     });
 
     test('creates, pins, archives, trashes, restores and empties trash', () async {
@@ -99,7 +181,7 @@ void main() {
       expect(controller.allNotes.first.labelIds, isEmpty);
     });
 
-    test('saves and searches checklist item details', () async {
+    test('saves and searches checklist item details and caches them', () async {
       final Note checklist = controller
           .createDraftNote(type: NoteType.checklist)
           .copyWith(
@@ -121,9 +203,52 @@ void main() {
         'Verificar validade mínima de 6 meses',
       );
 
+      // Verify JSON round-trip through LocalNotesCache preserves checklist details.
+      final CachedVaultSnapshot? cached = await cache.read('user-test');
+      expect(cached, isNotNull);
+      final CachedVaultSnapshot decoded =
+          CachedVaultSnapshot.fromJson(cached!.toJson());
+      expect(
+        decoded.notes.first.checklistItems.first.details,
+        'Verificar validade mínima de 6 meses',
+      );
+
       controller.setSearchQuery('validade mínima');
       expect(controller.searchResults.length, 1);
       expect(controller.searchResults.first.id, saved.id);
+    });
+
+    test('hydrates immediately from local cache onload when offline, skips unchanged saves, and clears cache on sign-out', () async {
+      // Save one note so cache is populated.
+      final Note note = controller.createDraftNote().copyWith(
+        title: 'Nota em cache',
+        content: 'Disponível offline',
+      );
+      final Note? saved = await controller.saveNote(note);
+      expect(spyRepo.upsertNoteCalls, 1);
+
+      // Saving the exact same unchanged note must NOT trigger another Supabase write.
+      await controller.saveNote(saved!);
+      expect(spyRepo.upsertNoteCalls, 1);
+
+      // Simulate cold start while offline: controller should hydrate from local cache cleanly.
+      spyRepo.failNextFetch = true;
+      final NotesController offlineController = NotesController(
+        repository: spyRepo,
+        preferencesStore: MemoryPreferencesStore(),
+        cache: cache,
+      );
+      await offlineController.loadForUser('user-test');
+
+      expect(offlineController.allNotes.length, 1);
+      expect(offlineController.allNotes.first.title, 'Nota em cache');
+      expect(offlineController.errorMessage, isNull);
+
+      // Sign-out clears user's local cache for security.
+      offlineController.clearUserData();
+      await Future<void>.delayed(Duration.zero);
+      expect(await cache.read('user-test'), isNull);
+      offlineController.dispose();
     });
   });
 }

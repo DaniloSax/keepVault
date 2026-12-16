@@ -1,8 +1,10 @@
+import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:keep_vault/data/models/security_preferences.dart';
 import 'package:keep_vault/data/services/biometric_service.dart';
 import 'package:keep_vault/state/app_scope.dart';
 import 'package:keep_vault/state/auth_controller.dart';
+import 'package:keep_vault/state/notes_controller.dart';
 import 'package:keep_vault/state/theme_controller.dart';
 import 'package:keep_vault/state/vault_lock_controller.dart';
 
@@ -14,15 +16,19 @@ class SecuritySettingsScreen extends StatelessWidget {
     final AppScope scope = AppScope.of(context);
     final VaultLockController vault = scope.vault;
     final AuthController auth = scope.auth;
+    final NotesController notes = scope.notes;
     final ThemeController themeCtrl = scope.theme;
     final ThemeData theme = Theme.of(context);
     final ColorScheme scheme = theme.colorScheme;
 
     return ListenableBuilder(
-      listenable: Listenable.merge(<Listenable>[vault, auth, themeCtrl]),
+      listenable: Listenable.merge(<Listenable>[vault, auth, notes, themeCtrl]),
       builder: (BuildContext context, _) {
         final SecurityPreferences prefs = vault.preferences;
         final BiometricCapability cap = vault.capability;
+        final String syncLabel = notes.lastSyncedAt != null
+            ? 'Cache local atualizado às ${DateFormat('HH:mm').format(notes.lastSyncedAt!)}'
+            : 'Cache local ativo';
 
         return Scaffold(
           appBar: AppBar(title: const Text('Segurança e biometria')),
@@ -184,8 +190,8 @@ class SecuritySettingsScreen extends StatelessWidget {
                       title: Text(auth.user?.email ?? ''),
                       subtitle: Text(
                         auth.isSupabaseBacked
-                            ? 'Sincronizado com Supabase (RLS ativo)'
-                            : 'Modo demonstração local (configure SUPABASE_URL)',
+                            ? 'Supabase (RLS ativo) • $syncLabel'
+                            : 'Modo demonstração local • $syncLabel',
                       ),
                     ),
                     const Divider(),

@@ -3,6 +3,7 @@ import 'package:keep_vault/core/theme/app_theme.dart';
 import 'package:keep_vault/data/repositories/auth_repository.dart';
 import 'package:keep_vault/data/repositories/notes_repository.dart';
 import 'package:keep_vault/data/services/biometric_service.dart';
+import 'package:keep_vault/data/services/local_notes_cache.dart';
 import 'package:keep_vault/data/services/secure_preferences_store.dart';
 import 'package:keep_vault/state/app_scope.dart';
 import 'package:keep_vault/state/auth_controller.dart';
@@ -20,6 +21,7 @@ class KeepVaultApp extends StatefulWidget {
     required this.notesRepository,
     required this.biometricService,
     required this.preferencesStore,
+    this.notesCache,
     this.autoPromptBiometricsOnLock = true,
   });
 
@@ -27,6 +29,7 @@ class KeepVaultApp extends StatefulWidget {
   final NotesRepository notesRepository;
   final BiometricAuthService biometricService;
   final SecurePreferencesStore preferencesStore;
+  final LocalNotesCache? notesCache;
   final bool autoPromptBiometricsOnLock;
 
   @override
@@ -56,6 +59,7 @@ class _KeepVaultAppState extends State<KeepVaultApp>
     _notesController = NotesController(
       repository: widget.notesRepository,
       preferencesStore: widget.preferencesStore,
+      cache: widget.notesCache,
     );
     _themeController = ThemeController(widget.preferencesStore);
 

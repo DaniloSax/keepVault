@@ -3,6 +3,7 @@ import 'package:keep_vault/app.dart';
 import 'package:keep_vault/data/repositories/auth_repository.dart';
 import 'package:keep_vault/data/repositories/notes_repository.dart';
 import 'package:keep_vault/data/services/biometric_service.dart';
+import 'package:keep_vault/data/services/local_notes_cache.dart';
 import 'package:keep_vault/data/services/secure_preferences_store.dart';
 import 'package:local_auth/local_auth.dart';
 
@@ -50,6 +51,7 @@ void main() {
         notesRepository: InMemoryNotesRepository(seedDemoData: true),
         biometricService: bio,
         preferencesStore: MemoryPreferencesStore(),
+        notesCache: MemoryNotesCache(),
         autoPromptBiometricsOnLock: false,
       ),
     );
@@ -84,6 +86,7 @@ void main() {
         notesRepository: InMemoryNotesRepository(seedDemoData: true),
         biometricService: bio,
         preferencesStore: MemoryPreferencesStore(),
+        notesCache: MemoryNotesCache(),
         autoPromptBiometricsOnLock: false,
       ),
     );
@@ -116,6 +119,7 @@ void main() {
         notesRepository: InMemoryNotesRepository(seedDemoData: true),
         biometricService: bio,
         preferencesStore: store,
+        notesCache: MemoryNotesCache(),
         autoPromptBiometricsOnLock: false,
       ),
     );
@@ -152,6 +156,7 @@ void main() {
         notesRepository: InMemoryNotesRepository(seedDemoData: true),
         biometricService: bio,
         preferencesStore: MemoryPreferencesStore(),
+        notesCache: MemoryNotesCache(),
         autoPromptBiometricsOnLock: false,
       ),
     );

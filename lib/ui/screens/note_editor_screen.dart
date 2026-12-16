@@ -102,6 +102,9 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
     if (_hasSavedOnExit) return;
     _hasSavedOnExit = true;
     final Note current = _collectCurrentNote();
+    if (!widget.isNewNote && widget.initialNote.hasSameEditableState(current)) {
+      return;
+    }
     final NotesController notesController = AppScope.of(context).notes;
     await notesController.saveNote(current);
   }

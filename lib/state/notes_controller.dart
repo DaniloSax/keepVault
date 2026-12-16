@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:keep_vault/data/models/label.dart';
 import 'package:keep_vault/data/models/note.dart';
 import 'package:keep_vault/data/repositories/notes_repository.dart';
+import 'package:keep_vault/data/services/local_notes_cache.dart';
 import 'package:keep_vault/data/services/secure_preferences_store.dart';
 import 'package:uuid/uuid.dart';
 
@@ -19,15 +20,25 @@ class NotesController extends ChangeNotifier {
   NotesController({
     required this._repository,
     required this._preferencesStore,
-  });
+    LocalNotesCache? cache,
+    DateTime Function()? clock,
+  }) : _cache = cache ?? SharedPrefsNotesCache(),
+       _clock = clock ?? DateTime.now;
 
   static const Uuid _uuid = Uuid();
+  static const Duration _selfEchoSuppressionWindow = Duration(milliseconds: 2500);
+  static const Duration _realtimeDebounceDuration = Duration(milliseconds: 800);
 
   final NotesRepository _repository;
   final SecurePreferencesStore _preferencesStore;
+  final LocalNotesCache _cache;
+  final DateTime Function() _clock;
 
   StreamSubscription<void>? _realtimeSub;
+  Timer? _realtimeDebounceTimer;
   String? _userId;
+  DateTime? _lastSyncedAt;
+  DateTime? _lastLocalMutationAt;
 
   List<Note> _notes = <Note>[];
   List<NoteLabel> _labels = <NoteLabel>[];
@@ -35,6 +46,7 @@ class NotesController extends ChangeNotifier {
   String? _selectedLabelId;
   bool _isGridLayout = true;
   bool _isLoading = false;
+  bool _isSyncing = false;
   String? _errorMessage;
 
   // Search & filter state
@@ -52,6 +64,8 @@ class NotesController extends ChangeNotifier {
   String? get selectedLabelId => _selectedLabelId;
   bool get isGridLayout => _isGridLayout;
   bool get isLoading => _isLoading;
+  bool get isSyncing => _isSyncing;
+  DateTime? get lastSyncedAt => _lastSyncedAt;
   String? get errorMessage => _errorMessage;
   String get searchQuery => _searchQuery;
   String? get colorFilter => _colorFilter;
@@ -60,9 +74,8 @@ class NotesController extends ChangeNotifier {
   Set<String> get selectedNoteIds => Set<String>.unmodifiable(_selectedNoteIds);
   bool get isSelectionMode => _selectedNoteIds.isNotEmpty;
 
-  int get lockedNotesCount => _notes
-      .where((Note n) => n.isLocked && !n.isTrashed)
-      .length;
+  int get lockedNotesCount =>
+      _notes.where((Note n) => n.isLocked && !n.isTrashed).length;
 
   NoteLabel? get activeLabel {
     if (_destination != KeepDestination.label || _selectedLabelId == null) {
@@ -143,56 +156,109 @@ class NotesController extends ChangeNotifier {
     }).toList();
   }
 
+  /// Stale-While-Revalidate onload strategy:
+  /// 1. Hydrate immediately from local cache for instant startup & offline access.
+  /// 2. Revalidate once with Supabase in the background and update the cache.
   Future<void> loadForUser(String userId) async {
     _userId = userId;
-    _isLoading = true;
     _errorMessage = null;
     _selectedNoteIds.clear();
-    notifyListeners();
+    _isGridLayout = await _preferencesStore.readIsGridLayout();
 
+    // Step 1: Hydrate from local cache if available.
+    final CachedVaultSnapshot? cached = await _cache.read(userId);
+    final bool hadCache = cached != null;
+    if (cached != null) {
+      _notes = _sortedNotes(cached.notes);
+      _labels = _sortedLabels(cached.labels);
+      _lastSyncedAt = cached.syncedAt;
+      _isLoading = false;
+      notifyListeners();
+    } else {
+      _isLoading = true;
+      notifyListeners();
+    }
+
+    // Step 2: Revalidate once with Supabase onload.
+    _isSyncing = true;
     try {
-      _isGridLayout = await _preferencesStore.readIsGridLayout();
       final List<dynamic> loaded = await Future.wait<dynamic>(<Future<dynamic>>[
         _repository.fetchNotes(userId),
         _repository.fetchLabels(userId),
       ]);
-      _notes = loaded[0] as List<Note>;
-      _labels = loaded[1] as List<NoteLabel>;
+      // Guard against sign-out / user switch while awaiting network.
+      if (_userId != userId) return;
+
+      _notes = _sortedNotes(loaded[0] as List<Note>);
+      _labels = _sortedLabels(loaded[1] as List<NoteLabel>);
+      _lastSyncedAt = _clock();
+      _errorMessage = null;
+      await _persistCache();
 
       await _realtimeSub?.cancel();
       _realtimeSub = _repository.watchRemoteChanges(userId).listen((_) {
-        refreshSilently();
+        _scheduleRealtimeRevalidate();
       });
     } catch (_) {
-      _errorMessage =
-          'Não foi possível carregar suas notas. Puxe para atualizar.';
+      if (!hadCache) {
+        _errorMessage =
+            'Não foi possível carregar suas notas. Puxe para atualizar.';
+      }
     } finally {
       _isLoading = false;
+      _isSyncing = false;
       notifyListeners();
     }
   }
 
+  void _scheduleRealtimeRevalidate() {
+    // Ignore Realtime echoes triggered by our own recent write-through transactions.
+    final DateTime? lastWrite = _lastLocalMutationAt;
+    if (lastWrite != null &&
+        _clock().difference(lastWrite) < _selfEchoSuppressionWindow) {
+      return;
+    }
+
+    _realtimeDebounceTimer?.cancel();
+    _realtimeDebounceTimer = Timer(_realtimeDebounceDuration, () {
+      refreshSilently();
+    });
+  }
+
+  /// Manual pull-to-refresh or debounced external Realtime sync.
   Future<void> refreshSilently() async {
     final String? userId = _userId;
-    if (userId == null) return;
+    if (userId == null || _isSyncing) return;
+    _isSyncing = true;
     try {
       final List<dynamic> loaded = await Future.wait<dynamic>(<Future<dynamic>>[
         _repository.fetchNotes(userId),
         _repository.fetchLabels(userId),
       ]);
-      _notes = loaded[0] as List<Note>;
-      _labels = loaded[1] as List<NoteLabel>;
+      if (_userId != userId) return;
+
+      _notes = _sortedNotes(loaded[0] as List<Note>);
+      _labels = _sortedLabels(loaded[1] as List<NoteLabel>);
+      _lastSyncedAt = _clock();
       _errorMessage = null;
+      await _persistCache();
       notifyListeners();
     } catch (_) {
-      // Keep current cached state on background refresh failure.
+      // Keep cached state intact when offline.
+    } finally {
+      _isSyncing = false;
     }
   }
 
   void clearUserData() {
+    final String? previousUserId = _userId;
+    _realtimeDebounceTimer?.cancel();
+    _realtimeDebounceTimer = null;
     _realtimeSub?.cancel();
     _realtimeSub = null;
     _userId = null;
+    _lastSyncedAt = null;
+    _lastLocalMutationAt = null;
     _notes = <Note>[];
     _labels = <NoteLabel>[];
     _selectedNoteIds.clear();
@@ -203,6 +269,10 @@ class NotesController extends ChangeNotifier {
     _onlyChecklistsFilter = false;
     _onlyLockedFilter = false;
     notifyListeners();
+
+    if (previousUserId != null) {
+      unawaited(_cache.clear(previousUserId));
+    }
   }
 
   void selectDestination(KeepDestination destination, {String? labelId}) {
@@ -266,7 +336,7 @@ class NotesController extends ChangeNotifier {
     NoteType type = NoteType.text,
     bool locked = false,
   }) {
-    final DateTime now = DateTime.now();
+    final DateTime now = _clock();
     final List<String> initialLabels =
         _destination == KeepDestination.label && _selectedLabelId != null
             ? <String>[_selectedLabelId!]
@@ -291,25 +361,41 @@ class NotesController extends ChangeNotifier {
   }
 
   Future<Note?> saveNote(Note note) async {
-    final bool exists = _notes.any((Note n) => n.id == note.id);
+    final int existingIdx = _notes.indexWhere((Note n) => n.id == note.id);
+    final bool exists = existingIdx >= 0;
     if (!exists && note.isEmptyContent) {
       return null;
     }
 
-    final Note cleaned = note.copyWith(
-      checklistItems: note.checklistItems
-          .where(
-            (ChecklistItem i) =>
-                i.text.trim().isNotEmpty || i.details.trim().isNotEmpty,
-          )
-          .toList(),
-      updatedAt: DateTime.now(),
-    );
+    final List<ChecklistItem> cleanedItems = <ChecklistItem>[
+      for (final ChecklistItem item in note.checklistItems)
+        if (item.text.trim().isNotEmpty || item.details.trim().isNotEmpty) item,
+    ];
+    final List<ChecklistItem> normalizedItems = <ChecklistItem>[
+      for (int i = 0; i < cleanedItems.length; i++)
+        cleanedItems[i].copyWith(position: i),
+    ];
 
+    final Note candidate = note.copyWith(checklistItems: normalizedItems);
+
+    // Skip network & cache churn if an existing note was opened and closed unchanged.
+    if (exists && _notes[existingIdx].hasSameEditableState(candidate)) {
+      return _notes[existingIdx];
+    }
+
+    final Note cleaned = candidate.copyWith(updatedAt: _clock());
+
+    _lastLocalMutationAt = _clock();
     _upsertLocally(cleaned);
+    await _persistCache();
+
     try {
       final Note persisted = await _repository.upsertNote(cleaned);
+      _lastLocalMutationAt = _clock();
       _upsertLocally(persisted);
+      _lastSyncedAt = _clock();
+      _errorMessage = null;
+      await _persistCache();
       return persisted;
     } catch (_) {
       _errorMessage = 'Falha ao sincronizar alteração com o Supabase.';
@@ -348,7 +434,7 @@ class NotesController extends ChangeNotifier {
         isTrashed: true,
         isPinned: false,
         isArchived: false,
-        trashedAt: DateTime.now(),
+        trashedAt: _clock(),
       ),
     );
   }
@@ -360,11 +446,15 @@ class NotesController extends ChangeNotifier {
   }
 
   Future<void> deletePermanently(String noteId) async {
+    _lastLocalMutationAt = _clock();
     _notes = _notes.where((Note n) => n.id != noteId).toList();
     _selectedNoteIds.remove(noteId);
     notifyListeners();
+    await _persistCache();
     try {
       await _repository.deleteNotePermanently(noteId);
+      _lastLocalMutationAt = _clock();
+      _lastSyncedAt = _clock();
     } catch (_) {
       _errorMessage = 'Erro ao excluir nota permanentemente.';
       notifyListeners();
@@ -374,10 +464,14 @@ class NotesController extends ChangeNotifier {
   Future<void> emptyTrash() async {
     final String? userId = _userId;
     if (userId == null) return;
+    _lastLocalMutationAt = _clock();
     _notes = _notes.where((Note n) => !n.isTrashed).toList();
     notifyListeners();
+    await _persistCache();
     try {
       await _repository.emptyTrash(userId);
+      _lastLocalMutationAt = _clock();
+      _lastSyncedAt = _clock();
     } catch (_) {
       _errorMessage = 'Erro ao esvaziar a lixeira.';
       notifyListeners();
@@ -385,7 +479,7 @@ class NotesController extends ChangeNotifier {
   }
 
   Future<Note> duplicateNote(Note source) async {
-    final DateTime now = DateTime.now();
+    final DateTime now = _clock();
     final Note copy = source.copyWith(
       id: _uuid.v4(),
       title: source.title.isEmpty ? '' : '${source.title} (cópia)',
@@ -461,37 +555,40 @@ class NotesController extends ChangeNotifier {
     );
     if (duplicate) return null;
 
+    _lastLocalMutationAt = _clock();
     final NoteLabel created = await _repository.createLabel(
       userId: userId,
       name: name,
     );
-    _labels = <NoteLabel>[..._labels, created]
-      ..sort(
-        (NoteLabel a, NoteLabel b) =>
-            a.name.toLowerCase().compareTo(b.name.toLowerCase()),
-      );
+    _lastLocalMutationAt = _clock();
+    _labels = _sortedLabels(<NoteLabel>[..._labels, created]);
+    _lastSyncedAt = _clock();
     notifyListeners();
+    await _persistCache();
     return created;
   }
 
   Future<void> renameLabel(String labelId, String rawName) async {
     final String name = rawName.trim();
     if (name.isEmpty) return;
+    _lastLocalMutationAt = _clock();
     final NoteLabel updated = await _repository.renameLabel(
       labelId: labelId,
       name: name,
     );
-    _labels = _labels
-        .map((NoteLabel l) => l.id == labelId ? updated : l)
-        .toList()
-      ..sort(
-        (NoteLabel a, NoteLabel b) =>
-            a.name.toLowerCase().compareTo(b.name.toLowerCase()),
-      );
+    _lastLocalMutationAt = _clock();
+    _labels = _sortedLabels(
+      _labels
+          .map((NoteLabel l) => l.id == labelId ? updated : l)
+          .toList(),
+    );
+    _lastSyncedAt = _clock();
     notifyListeners();
+    await _persistCache();
   }
 
   Future<void> deleteLabel(String labelId) async {
+    _lastLocalMutationAt = _clock();
     _labels = _labels.where((NoteLabel l) => l.id != labelId).toList();
     _notes = _notes
         .map(
@@ -509,7 +606,10 @@ class NotesController extends ChangeNotifier {
       _selectedLabelId = null;
     }
     notifyListeners();
+    await _persistCache();
     await _repository.deleteLabel(labelId);
+    _lastLocalMutationAt = _clock();
+    _lastSyncedAt = _clock();
   }
 
   List<Note> get _selectedNotes =>
@@ -523,18 +623,46 @@ class NotesController extends ChangeNotifier {
     } else {
       next.insert(0, note);
     }
-    next.sort((Note a, Note b) {
+    _notes = _sortedNotes(next);
+    notifyListeners();
+  }
+
+  Future<void> _persistCache() async {
+    final String? userId = _userId;
+    if (userId == null) return;
+    await _cache.write(
+      userId,
+      CachedVaultSnapshot(
+        notes: _notes,
+        labels: _labels,
+        syncedAt: _lastSyncedAt ?? _clock(),
+      ),
+    );
+  }
+
+  List<Note> _sortedNotes(List<Note> source) {
+    final List<Note> sorted = List<Note>.from(source);
+    sorted.sort((Note a, Note b) {
       if (a.isPinned != b.isPinned) {
         return a.isPinned ? -1 : 1;
       }
       return b.updatedAt.compareTo(a.updatedAt);
     });
-    _notes = next;
-    notifyListeners();
+    return sorted;
+  }
+
+  List<NoteLabel> _sortedLabels(List<NoteLabel> source) {
+    final List<NoteLabel> sorted = List<NoteLabel>.from(source);
+    sorted.sort(
+      (NoteLabel a, NoteLabel b) =>
+          a.name.toLowerCase().compareTo(b.name.toLowerCase()),
+    );
+    return sorted;
   }
 
   @override
   void dispose() {
+    _realtimeDebounceTimer?.cancel();
     _realtimeSub?.cancel();
     super.dispose();
   }

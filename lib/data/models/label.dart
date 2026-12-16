@@ -31,4 +31,12 @@ class NoteLabel {
       createdAt: DateTime.parse(json['created_at'] as String).toLocal(),
     );
   }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'id': id,
+      'name': name,
+      'created_at': createdAt.toUtc().toIso8601String(),
+    };
+  }
 }

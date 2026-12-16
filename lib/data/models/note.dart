@@ -72,6 +72,23 @@ class ChecklistItem {
       'position': index,
     };
   }
+
+  Map<String, dynamic> toCacheJson() {
+    return <String, dynamic>{
+      'id': id,
+      'text': text,
+      'details': details,
+      'is_checked': isChecked,
+      'position': position,
+    };
+  }
+
+  bool hasSameContent(ChecklistItem other) =>
+      id == other.id &&
+      text == other.text &&
+      details == other.details &&
+      isChecked == other.isChecked &&
+      position == other.position;
 }
 
 @immutable
@@ -216,5 +233,43 @@ class Note {
       'is_locked': isLocked,
       'trashed_at': trashedAt?.toUtc().toIso8601String(),
     };
+  }
+
+  Map<String, dynamic> toCacheJson() {
+    return <String, dynamic>{
+      ...toUpsertJson(),
+      'created_at': createdAt.toUtc().toIso8601String(),
+      'updated_at': updatedAt.toUtc().toIso8601String(),
+      'note_checklist_items': checklistItems
+          .map((ChecklistItem item) => item.toCacheJson())
+          .toList(),
+      'note_labels': labelIds
+          .map((String labelId) => <String, dynamic>{'label_id': labelId})
+          .toList(),
+    };
+  }
+
+  bool hasSameEditableState(Note other) {
+    if (title != other.title ||
+        content != other.content ||
+        type != other.type ||
+        colorKey != other.colorKey ||
+        isPinned != other.isPinned ||
+        isArchived != other.isArchived ||
+        isTrashed != other.isTrashed ||
+        isLocked != other.isLocked) {
+      return false;
+    }
+    if (labelIds.length != other.labelIds.length) return false;
+    for (int i = 0; i < labelIds.length; i++) {
+      if (labelIds[i] != other.labelIds[i]) return false;
+    }
+    if (checklistItems.length != other.checklistItems.length) return false;
+    for (int i = 0; i < checklistItems.length; i++) {
+      if (!checklistItems[i].hasSameContent(other.checklistItems[i])) {
+        return false;
+      }
+    }
+    return true;
   }
 }

@@ -4,6 +4,7 @@ import 'package:keep_vault/core/config/app_config.dart';
 import 'package:keep_vault/data/repositories/auth_repository.dart';
 import 'package:keep_vault/data/repositories/notes_repository.dart';
 import 'package:keep_vault/data/services/biometric_service.dart';
+import 'package:keep_vault/data/services/local_notes_cache.dart';
 import 'package:keep_vault/data/services/secure_preferences_store.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -32,6 +33,7 @@ Future<void> main() async {
       notesRepository: notesRepository,
       biometricService: DeviceBiometricAuthService(),
       preferencesStore: FlutterSecurePreferencesStore(),
+      notesCache: SharedPrefsNotesCache(),
     ),
   );
 }
