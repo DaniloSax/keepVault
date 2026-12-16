@@ -338,6 +338,71 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  Future<void> _openBatchLabelsSheet(
+    BuildContext context,
+    NotesController notes,
+  ) async {
+    final List<Note> selectedNotes = notes.allNotes
+        .where((Note n) => notes.selectedNoteIds.contains(n.id))
+        .toList();
+    if (selectedNotes.isEmpty) return;
+
+    // Track per-label desired state:
+    // true = add to all selected, false = remove from all selected, null = leave unchanged.
+    final Map<String, bool?> labelStates = <String, bool?>{};
+    for (final NoteLabel label in notes.labels) {
+      final int count = selectedNotes
+          .where((Note n) => n.labelIds.contains(label.id))
+          .length;
+      if (count == selectedNotes.length) {
+        labelStates[label.id] = true;
+      } else if (count == 0) {
+        labelStates[label.id] = false;
+      } else {
+        labelStates[label.id] = null;
+      }
+    }
+
+    final bool? applied = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      builder: (_) => _BatchLabelsModal(
+        notesController: notes,
+        selectedCount: selectedNotes.length,
+        labelStates: labelStates,
+      ),
+    );
+
+    if (applied == true && mounted) {
+      final Set<String> toAdd = <String>{};
+      final Set<String> toRemove = <String>{};
+      labelStates.forEach((String labelId, bool? value) {
+        if (value == true) {
+          toAdd.add(labelId);
+        } else if (value == false) {
+          toRemove.add(labelId);
+        }
+      });
+
+      final int count = selectedNotes.length;
+      await notes.batchApplyLabelsSelected(
+        addLabelIds: toAdd,
+        removeLabelIds: toRemove,
+      );
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              count == 1
+                  ? 'Marcadores atualizados na nota.'
+                  : 'Marcadores atualizados em $count notas.',
+            ),
+          ),
+        );
+      }
+    }
+  }
+
   PreferredSizeWidget _buildSelectionAppBar(
     BuildContext context,
     NotesController notes,
@@ -355,6 +420,11 @@ class _HomeScreenState extends State<HomeScreen> {
           tooltip: 'Fixar',
           onPressed: notes.batchPinSelected,
           icon: const Icon(Icons.push_pin_outlined),
+        ),
+        IconButton(
+          tooltip: 'Mover para marcadores',
+          onPressed: () => _openBatchLabelsSheet(context, notes),
+          icon: const Icon(Icons.label_outline_rounded),
         ),
         IconButton(
           tooltip: 'Alterar cor',
@@ -606,6 +676,155 @@ class _HomeScreenState extends State<HomeScreen> {
                 Navigator.of(context).pop();
                 _openSecuritySettings();
               },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _BatchLabelsModal extends StatefulWidget {
+  const _BatchLabelsModal({
+    required this.notesController,
+    required this.selectedCount,
+    required this.labelStates,
+  });
+
+  final NotesController notesController;
+  final int selectedCount;
+  final Map<String, bool?> labelStates;
+
+  @override
+  State<_BatchLabelsModal> createState() => _BatchLabelsModalState();
+}
+
+class _BatchLabelsModalState extends State<_BatchLabelsModal> {
+  final TextEditingController _newLabelController = TextEditingController();
+
+  @override
+  void dispose() {
+    _newLabelController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _createAndSelectLabel() async {
+    final NoteLabel? created = await widget.notesController.createLabel(
+      _newLabelController.text,
+    );
+    if (created != null && mounted) {
+      _newLabelController.clear();
+      setState(() {
+        widget.labelStates[created.id] = true;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final ThemeData theme = Theme.of(context);
+    final ColorScheme scheme = theme.colorScheme;
+    final List<NoteLabel> allLabels = widget.notesController.labels;
+
+    return SafeArea(
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(
+          20,
+          4,
+          20,
+          MediaQuery.of(context).viewInsets.bottom + 20,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            Text(
+              'Mover para marcadores',
+              style: theme.textTheme.titleMedium,
+            ),
+            const SizedBox(height: 4),
+            Text(
+              widget.selectedCount == 1
+                  ? 'Selecione os marcadores desta nota'
+                  : 'Selecione os marcadores para ${widget.selectedCount} notas',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: scheme.onSurfaceVariant,
+              ),
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: <Widget>[
+                Expanded(
+                  child: TextField(
+                    controller: _newLabelController,
+                    textCapitalization: TextCapitalization.sentences,
+                    textInputAction: TextInputAction.done,
+                    onSubmitted: (_) => _createAndSelectLabel(),
+                    decoration: const InputDecoration(
+                      hintText: 'Criar novo marcador...',
+                      isDense: true,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                IconButton.filledTonal(
+                  tooltip: 'Criar marcador',
+                  onPressed: _createAndSelectLabel,
+                  icon: const Icon(Icons.add_rounded),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            if (allLabels.isEmpty)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 18),
+                child: Text(
+                  'Nenhum marcador criado ainda. Digite um nome acima para criar.',
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+              )
+            else
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxHeight: 280),
+                child: ListView.builder(
+                  shrinkWrap: true,
+                  itemCount: allLabels.length,
+                  itemBuilder: (BuildContext context, int index) {
+                    final NoteLabel label = allLabels[index];
+                    final bool? currentValue = widget.labelStates[label.id];
+                    return CheckboxListTile(
+                      tristate: true,
+                      value: currentValue,
+                      contentPadding: EdgeInsets.zero,
+                      secondary: const Icon(Icons.label_outline_rounded),
+                      title: Text(label.name),
+                      onChanged: (bool? _) {
+                        setState(() {
+                          // Toggle deterministically: checked -> unchecked, unchecked/mixed -> checked.
+                          widget.labelStates[label.id] =
+                              currentValue == true ? false : true;
+                        });
+                      },
+                    );
+                  },
+                ),
+              ),
+            const SizedBox(height: 12),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: <Widget>[
+                TextButton(
+                  onPressed: () => Navigator.of(context).pop(false),
+                  child: const Text('Cancelar'),
+                ),
+                const SizedBox(width: 8),
+                FilledButton(
+                  onPressed: () => Navigator.of(context).pop(true),
+                  child: const Text('Aplicar'),
+                ),
+              ],
             ),
           ],
         ),

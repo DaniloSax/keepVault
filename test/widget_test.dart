@@ -199,4 +199,43 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Torra clara, 1kg moído na hora'), findsOneWidget);
   });
+
+  testWidgets('long-pressing a note allows moving it to labels from selection bar', (WidgetTester tester) async {
+    final _TestBiometricService bio = _TestBiometricService(shouldSucceed: true);
+
+    await tester.pumpWidget(
+      KeepVaultApp(
+        authRepository: LocalDemoAuthRepository(),
+        notesRepository: InMemoryNotesRepository(seedDemoData: true),
+        biometricService: bio,
+        preferencesStore: MemoryPreferencesStore(),
+        notesCache: MemoryNotesCache(),
+        autoPromptBiometricsOnLock: false,
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.ensureVisible(find.text('Entrar no modo demonstração'));
+    await tester.tap(find.text('Entrar no modo demonstração'));
+    await tester.pumpAndSettle();
+
+    // Long-press a note to enter multi-select mode.
+    await tester.longPress(find.text('Compras da semana'));
+    await tester.pumpAndSettle();
+
+    // Tap "Mover para marcadores" in the contextual AppBar.
+    final Finder moveLabelBtn = find.byTooltip('Mover para marcadores');
+    expect(moveLabelBtn, findsOneWidget);
+    await tester.tap(moveLabelBtn);
+    await tester.pumpAndSettle();
+
+    expect(find.text('Mover para marcadores'), findsOneWidget);
+    await tester.tap(find.widgetWithText(CheckboxListTile, 'Trabalho'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Aplicar'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Marcadores atualizados na nota.'), findsOneWidget);
+  });
 }

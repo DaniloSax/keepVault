@@ -469,6 +469,9 @@ class _NoteEditorScreenState extends State<NoteEditorScreen>
     );
 
     newLabelController.dispose();
+    if (mounted) {
+      unawaited(_persistNow());
+    }
   }
 
   Future<void> _moveToTrashAndClose() async {
@@ -617,6 +620,9 @@ class _NoteEditorScreenState extends State<NoteEditorScreen>
               tooltip: 'Mais opções',
               onSelected: (String value) async {
                 switch (value) {
+                  case 'labels':
+                    await _openLabelsSheet();
+                    break;
                   case 'duplicate':
                     final Note current = _collectCurrentNote();
                     await scope.notes.duplicateNote(current);
@@ -666,6 +672,15 @@ class _NoteEditorScreenState extends State<NoteEditorScreen>
                   ];
                 }
                 return const <PopupMenuEntry<String>>[
+                  PopupMenuItem<String>(
+                    value: 'labels',
+                    child: ListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      leading: Icon(Icons.label_outline_rounded),
+                      title: Text('Mover para marcadores'),
+                    ),
+                  ),
                   PopupMenuItem<String>(
                     value: 'duplicate',
                     child: ListTile(

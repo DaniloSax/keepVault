@@ -559,6 +559,21 @@ class NotesController extends ChangeNotifier {
     clearSelection();
   }
 
+  Future<void> batchApplyLabelsSelected({
+    required Set<String> addLabelIds,
+    required Set<String> removeLabelIds,
+  }) async {
+    final List<Note> selected = _selectedNotes;
+    if (selected.isEmpty) return;
+    for (final Note note in selected) {
+      final Set<String> next = Set<String>.from(note.labelIds)
+        ..addAll(addLabelIds)
+        ..removeAll(removeLabelIds);
+      await saveNote(note.copyWith(labelIds: next.toList()));
+    }
+    clearSelection();
+  }
+
   Future<NoteLabel?> createLabel(String rawName) async {
     final String name = rawName.trim();
     final String? userId = _userId;
